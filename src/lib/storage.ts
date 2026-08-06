@@ -1,5 +1,6 @@
 import { CommissionRecord } from '../types';
 import { INITIAL_SAMPLE_DATA } from '../utils/formatters';
+import { supabase } from './supabase';
 
 const DB_NAME = 'SistemaComissoesDB';
 const DB_VERSION = 1;
@@ -61,8 +62,31 @@ const getFromLocalStorage = (): CommissionRecord[] | null => {
 
 // Database Methods
 export const dbService = {
-  // Load all records from IndexedDB or LocalStorage
+  // Load all records from Supabase, IndexedDB, or LocalStorage
   async getAll(): Promise<CommissionRecord[]> {
+    if (supabase) {
+      const { data, error } = await supabase
+        .from('commissions')
+        .select('*')
+        .order('date', { ascending: false });
+
+      if (error) {
+        console.error('Erro ao buscar dados do Supabase:', error);
+      } else if (data) {
+        // Mapear saleValue para o tipo numérico caso venha diferente do BD
+        const records = data.map(r => ({
+          ...r,
+          saleValue: Number(r.saleValue || 0),
+          commissionRate: Number(r.commissionRate || 0),
+          commissionValue: Number(r.commissionValue || 0)
+        })) as CommissionRecord[];
+        
+        syncToLocalStorage(records);
+        return records;
+      }
+    }
+
+    // Fallback para armazenamento local
     try {
       const db = await openDB();
       return new Promise((resolve) => {
@@ -75,13 +99,11 @@ export const dbService = {
           const isInitialized = localStorage.getItem(INITIALIZED_KEY);
 
           if (!records || records.length === 0) {
-            // Check LocalStorage
             const localRecords = getFromLocalStorage();
             if (localRecords && localRecords.length > 0) {
               records = localRecords;
               this.saveAll(records);
             } else if (!isInitialized) {
-              // Initial seed on first app start
               records = INITIAL_SAMPLE_DATA;
               localStorage.setItem(INITIALIZED_KEY, 'true');
               this.saveAll(records);
@@ -109,6 +131,17 @@ export const dbService = {
 
   // Save single record (insert or update)
   async save(record: CommissionRecord): Promise<void> {
+    if (supabase) {
+      const { error } = await supabase
+        .from('commissions')
+        .upsert(record);
+      
+      if (error) {
+        console.error('Erro ao salvar no Supabase:', error);
+      }
+    }
+
+    // Mantém também no armazenamento local como fallback/cache offline
     const records = await this.getAll();
     const existingIndex = records.findIndex((r) => r.id === record.id);
     let updatedRecords: CommissionRecord[];
@@ -138,6 +171,16 @@ export const dbService = {
 
   // Save array of records
   async saveAll(records: CommissionRecord[]): Promise<void> {
+    if (supabase) {
+      const { error } = await supabase
+        .from('commissions')
+        .upsert(records);
+      
+      if (error) {
+        console.error('Erro ao salvar todos no Supabase:', error);
+      }
+    }
+
     syncToLocalStorage(records);
     try {
       const db = await openDB();
@@ -152,6 +195,17 @@ export const dbService = {
 
   // Delete single record
   async delete(id: string): Promise<CommissionRecord[]> {
+    if (supabase) {
+      const { error } = await supabase
+        .from('commissions')
+        .delete()
+        .eq('id', id);
+        
+      if (error) {
+        console.error('Erro ao excluir no Supabase:', error);
+      }
+    }
+
     const records = await this.getAll();
     const filtered = records.filter((r) => r.id !== id);
     syncToLocalStorage(filtered);
@@ -174,6 +228,17 @@ export const dbService = {
 
   // Clear all data
   async clearAll(): Promise<void> {
+    if (supabase) {
+      const { error } = await supabase
+        .from('commissions')
+        .delete()
+        .neq('id', '0'); // Gambiarra para deletar todos os registros de forma segura
+      
+      if (error) {
+        console.error('Erro ao limpar Supabase:', error);
+      }
+    }
+
     localStorage.removeItem(LOCAL_STORAGE_KEY);
     try {
       const db = await openDB();
